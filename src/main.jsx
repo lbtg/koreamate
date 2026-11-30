@@ -32,6 +32,7 @@ import {
   Plus,
   Trash2,
   Award,
+  Printer,
   LifeBuoy,
   PhoneCall,
   Timer,
@@ -44,6 +45,7 @@ import Intro, { shouldShowIntro, INTRO_ROUTE } from "./intro.jsx";
 import { INLINE_VIDEO_ATTRS, useInlineAutoplay } from "./autoplay.js";
 import {
   LATE_GRACE_MINUTES,
+  kstDate,
   LEVELS,
   LEVEL_KEYS,
   MODES,
@@ -386,6 +388,23 @@ const tr = (zh, ko) => {
 // need it spelled out; the others follow the browser's UI language, which is already
 // the reader's own.
 const inputLang = () => tr("zh-CN", "ko");
+// What the interpreter receives: the order total, less any refund, less the
+// platform's commission on what is left. Defined once because the work record and
+// the income table both state it, and two copies would drift.
+const guideEarning = (b) => {
+  const total = Number(b.total) || 0;
+  if (!total) return 0;
+  const net = Math.max(0, total - (Number(b.refund) || 0));
+  return Math.max(
+    0,
+    net - Math.round(((Number(b.commission) || 0) * net) / total),
+  );
+};
+// A customer's name has no place on a document that may be handed to a tax office or
+// an employer — 《译员服务准则》四 forbids disclosing client identity. The first
+// character is enough for the interpreter to recognise the job.
+const maskName = (n) =>
+  !n ? "—" : n.length <= 1 ? n : n[0] + "*".repeat(Math.min(3, n.length - 1));
 const money = (n) => "¥" + Number(n || 0).toLocaleString("zh-CN");
 const kst = (n) =>
   new Intl.DateTimeFormat("zh-CN", {
@@ -3695,6 +3714,7 @@ function GuideWorkspace(ctx) {
           ["profile", "个人资料", "프로필"],
           ["availability", "档期管理", "가능 시간"],
           ["orders", "预约处理", "예약"],
+          ["record", "工作记录", "업무 기록"],
           ["income", "收入明细", "수입"],
         ].map(([k, z, h]) => (
           <button
@@ -3735,6 +3755,8 @@ function GuideWorkspace(ctx) {
           )
         ) : tab === "orders" ? (
           <Orders {...ctx} />
+        ) : tab === "record" ? (
+          <WorkRecord {...ctx} />
         ) : (
           <Income {...ctx} />
         )}
@@ -4054,6 +4076,320 @@ function Availability({ t, revision, save, busy }) {
         </Button>
       </form>
     </div>
+  );
+}
+// 工作记录. 预约处理 answers "what needs me now"; this answers the two questions an
+// interpreter actually asks about their own work — what is coming, and what have I
+// done — and the second one has to leave the screen: a tax office, a landlord or an
+// employer wants it on paper. Printing is done with the browser's own print, so the
+// same view is what comes out, and "save as PDF" is already in that dialog.
+const RECORD_RANGES = {
+  all: ["全部", "전체"],
+  year: ["今年", "올해"],
+  month: ["本月", "이번 달"],
+  custom: ["自定义", "직접 지정"],
+};
+function WorkRecord(ctx) {
+  const { t, labels, revision, navigate, user } = ctx;
+  const { data, loading, error } = useLoad("/bookings", revision);
+  const { data: profile } = useLoad("/guide/profile", revision);
+  const [range, setRange] = useState("all");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+
+  const all = Array.isArray(data) ? data : [];
+  // Anything still ahead of its conclusion, soonest first: this is a schedule, so it
+  // reads forwards, unlike every other list in the product.
+  const upcoming = all
+    .filter((b) =>
+      [
+        "requested",
+        "awaiting_payment",
+        "confirmed",
+        "in_service",
+        "completion_pending",
+      ].includes(b.status),
+    )
+    .sort((a, b) => a.start - b.start);
+
+  const bounds = useMemo(() => {
+    const now = new Date(Date.now() + 32400000);
+    if (range === "year")
+      return [
+        Date.parse(`${now.getUTCFullYear()}-01-01T00:00:00+09:00`),
+        Infinity,
+      ];
+    if (range === "month")
+      return [
+        Date.parse(
+          `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}-01T00:00:00+09:00`,
+        ),
+        Infinity,
+      ];
+    if (range === "custom")
+      return [
+        from ? Date.parse(`${from}T00:00:00+09:00`) : -Infinity,
+        to ? Date.parse(`${to}T23:59:59+09:00`) : Infinity,
+      ];
+    return [-Infinity, Infinity];
+  }, [range, from, to]);
+
+  const done = all
+    .filter((b) => b.status === "completed")
+    .filter((b) => b.start >= bounds[0] && b.start <= bounds[1])
+    .sort((a, b) => b.start - a.start);
+
+  const minutesOf = (b) =>
+    b.actual_minutes || b.minutes || Math.round((b.end - b.start) / 60000);
+  const totals = done.reduce(
+    (acc, b) => ({
+      minutes: acc.minutes + minutesOf(b),
+      fee: acc.fee + (Number(b.total) || 0),
+      commission: acc.commission + ((Number(b.total) || 0) - guideEarning(b)),
+      earned: acc.earned + guideEarning(b),
+    }),
+    { minutes: 0, fee: 0, commission: 0, earned: 0 },
+  );
+  const periodText =
+    range === "custom" && (from || to)
+      ? `${from || "—"} ~ ${to || "—"}`
+      : t(...RECORD_RANGES[range]);
+
+  return (
+    <>
+      <section className="record-block no-print">
+        <h3>
+          <CalendarDays size={17} />
+          {t("即将进行", "예정된 일정")}
+          <span className="count">{upcoming.length}</span>
+        </h3>
+        {upcoming.length ? (
+          <div className="table-wrap panel">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t("日期", "날짜")}</th>
+                  <th>{t("时间", "시간")}</th>
+                  <th>{t("时长", "소요")}</th>
+                  <th>{t("城市", "도시")}</th>
+                  <th>{t("场景", "상황")}</th>
+                  <th>{t("客户", "고객")}</th>
+                  <th>{t("状态", "상태")}</th>
+                  <th>{t("预计实收", "예상 수령액")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {upcoming.map((b) => (
+                  <tr key={b.id}>
+                    <td>{kstDate(b.start)}</td>
+                    <td>{hm2(b.start)}</td>
+                    <td>
+                      {duration(
+                        b.minutes || Math.round((b.end - b.start) / 60000),
+                        t,
+                      )}
+                    </td>
+                    <td>{labels(cities)[b.city] || b.city}</td>
+                    <td>
+                      {b.purposes.map((x) => labels(purposes)[x]).join(" / ")}
+                    </td>
+                    <td>{maskName(b.guestName)}</td>
+                    <td>
+                      <Badge status={b.status} t={t} />
+                    </td>
+                    <td>{money(guideEarning(b))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="muted">
+            {t(
+              "目前没有已确认或待处理的预约。",
+              "확정되었거나 처리 대기 중인 예약이 없습니다.",
+            )}
+          </p>
+        )}
+        <p className="muted small">
+          {t(
+            "「预计实收」按当前订单金额估算，服务结束后如有超时或退款会重新结算。",
+            "「예상 수령액」은 현재 주문 금액 기준이며, 초과 시간이나 환불이 있으면 종료 후 다시 정산됩니다.",
+          )}
+        </p>
+      </section>
+
+      <section className="record-block no-print record-controls">
+        <h3>
+          <ClipboardList size={17} />
+          {t("过去工作记录", "지난 업무 기록")}
+        </h3>
+        <div className="form-grid three">
+          <Field label={t("统计期间", "집계 기간")}>
+            <Select
+              value={range}
+              onChange={setRange}
+              options={Object.fromEntries(
+                Object.entries(RECORD_RANGES).map(([k, v]) => [k, t(...v)]),
+              )}
+            />
+          </Field>
+          {range === "custom" && (
+            <>
+              <Field label={t("从", "시작일")}>
+                <input
+                  type="date"
+                  lang={inputLang()}
+                  value={from}
+                  onChange={(e) => setFrom(e.target.value)}
+                />
+              </Field>
+              <Field label={t("到", "종료일")}>
+                <input
+                  type="date"
+                  lang={inputLang()}
+                  value={to}
+                  onChange={(e) => setTo(e.target.value)}
+                />
+              </Field>
+            </>
+          )}
+        </div>
+        <Button onClick={() => window.print()} disabled={!done.length}>
+          <Printer size={17} />
+          {t("打印 / 另存为 PDF", "인쇄 / PDF로 저장")}
+        </Button>
+        <p className="muted small">
+          {t(
+            "打印时只会输出下面这份记录，页面的导航和按钮不会出现。在打印窗口里选「另存为 PDF」即可得到电子版。",
+            "인쇄하면 아래 기록만 출력되며 메뉴와 버튼은 나오지 않습니다. 인쇄 창에서 「PDF로 저장」을 선택하면 전자 문서로 받을 수 있습니다.",
+          )}
+        </p>
+      </section>
+
+      <State loading={loading} error={error}>
+        <div className="print-area">
+          <div className="record-head">
+            <div>
+              <h2>{t("服务工作记录", "서비스 업무 기록")}</h2>
+              <p>
+                {t("译员", "통역사")}：{user?.name}
+                {profile?.level
+                  ? ` · ${profile.level} ${t(
+                      LEVELS[profile.level]?.zh || "",
+                      LEVELS[profile.level]?.ko || "",
+                    )}`
+                  : ""}
+              </p>
+              <p>
+                {t("统计期间", "집계 기간")}：{periodText}
+              </p>
+              <p>
+                {t("生成时间", "생성 일시")}：{kstDate(Date.now())}{" "}
+                {hm2(Date.now())}
+                {t("（韩国时间）", " (한국 시간)")}
+              </p>
+            </div>
+            <b className="record-brand">KiloMate</b>
+          </div>
+
+          <div className="record-summary">
+            <div>
+              <small>{t("完成单数", "완료 건수")}</small>
+              <strong>{done.length}</strong>
+            </div>
+            <div>
+              <small>{t("累计服务时长", "누적 소요 시간")}</small>
+              <strong>{duration(totals.minutes, t)}</strong>
+            </div>
+            <div>
+              <small>{t("服务费合计", "서비스 금액 합계")}</small>
+              <strong>{money(totals.fee)}</strong>
+            </div>
+            <div>
+              <small>{t("平台佣金", "플랫폼 수수료")}</small>
+              <strong>{money(totals.commission)}</strong>
+            </div>
+            <div>
+              <small>{t("实收合计", "수령액 합계")}</small>
+              <strong>{money(totals.earned)}</strong>
+            </div>
+          </div>
+
+          {done.length ? (
+            <div className="table-wrap">
+              <table className="record-table">
+                <thead>
+                  <tr>
+                    <th>{t("日期", "날짜")}</th>
+                    <th>{t("时间", "시간")}</th>
+                    <th>{t("时长", "소요")}</th>
+                    <th>{t("方式", "방식")}</th>
+                    <th>{t("城市", "도시")}</th>
+                    <th>{t("场景", "상황")}</th>
+                    <th>{t("客户", "고객")}</th>
+                    <th>{t("订单号", "예약 번호")}</th>
+                    <th>{t("服务费", "서비스 금액")}</th>
+                    <th>{t("实收", "수령액")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {done.map((b) => {
+                    const actual = minutesOf(b);
+                    return (
+                      <tr key={b.id}>
+                        <td>{kstDate(b.start)}</td>
+                        <td>{hm2(b.start)}</td>
+                        <td className="record-duration">
+                          {duration(actual, t)}
+                          {b.overtime_minutes > 0 && (
+                            <small>
+                              {t(
+                                `含超时 ${duration(b.overtime_minutes, t)}`,
+                                `초과 ${duration(b.overtime_minutes, t)} 포함`,
+                              )}
+                            </small>
+                          )}
+                        </td>
+                        <td>
+                          {b.mode === "online"
+                            ? t("线上", "온라인")
+                            : t("线下", "오프라인")}
+                        </td>
+                        <td>{labels(cities)[b.city] || b.city}</td>
+                        <td>
+                          {b.purposes
+                            .map((x) => labels(purposes)[x])
+                            .join(" / ")}
+                        </td>
+                        <td>{maskName(b.guestName)}</td>
+                        <td className="record-id">{b.id.slice(0, 8)}</td>
+                        <td>{money(b.total)}</td>
+                        <td>{money(guideEarning(b))}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="muted">
+              {t(
+                "该期间没有已完成的服务。",
+                "해당 기간에 완료된 서비스가 없습니다.",
+              )}
+            </p>
+          )}
+
+          <p className="record-foot">
+            {t(
+              "本记录由 KiloMate 平台根据订单数据自动生成。客户姓名已部分隐去以保护其隐私；如需核对完整订单信息，请联系平台。",
+              "본 기록은 KiloMate 플랫폼이 예약 데이터를 바탕으로 자동 생성했습니다. 고객의 성명은 개인정보 보호를 위해 일부 가렸으며, 전체 예약 정보 확인이 필요하면 플랫폼에 문의해 주세요.",
+            )}
+          </p>
+        </div>
+      </State>
+    </>
   );
 }
 function Income(ctx) {

@@ -2958,3 +2958,186 @@ footer {
   font-size: 13.5px;
   color: var(--muted);
 }
+
+/* ─── 工作记录 ─────────────────────────────────────────────────────────────── */
+.record-block {
+  margin-bottom: 30px;
+}
+.record-block h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  font-size: 17px;
+}
+.record-block h3 svg {
+  color: var(--orange);
+}
+.record-block h3 .count {
+  margin-left: 2px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--line);
+  font-size: 12px;
+  font-weight: 600;
+}
+.record-controls .form-grid {
+  margin-bottom: 14px;
+}
+.print-area {
+  padding: 26px 28px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #fff;
+}
+.record-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 20px;
+  padding-bottom: 16px;
+  border-bottom: 2px solid var(--green);
+}
+.record-head h2 {
+  margin: 0 0 8px;
+  font-size: 20px;
+}
+.record-head p {
+  margin: 2px 0;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.record-brand {
+  font-size: 19px;
+  color: var(--green);
+  white-space: nowrap;
+}
+.record-brand::after {
+  content: "";
+}
+.record-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 12px;
+  margin: 18px 0;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.record-summary small {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.record-summary strong {
+  font-size: 17px;
+}
+.record-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.record-table th,
+.record-table td {
+  padding: 8px 9px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.record-table th {
+  font-size: 11.5px;
+  letter-spacing: 0.3px;
+  color: var(--muted);
+  text-transform: uppercase;
+  font-weight: 600;
+}
+.record-table td small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+.record-id {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+}
+.record-foot {
+  margin: 18px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+/* The printed copy. Someone takes this to a tax office or a landlord, so what leaves
+   the printer is the record and nothing else: no navigation, no buttons, no colour
+   backgrounds burning through ink, and a header that repeats on every page so a
+   second sheet still says whose record it is. */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .print-area,
+  .print-area * {
+    visibility: visible;
+  }
+  .print-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: #fff;
+  }
+  .no-print,
+  .no-print * {
+    display: none !important;
+  }
+  /* Print in black: the brand green and orange cost ink and read worse on paper. */
+  .print-area,
+  .print-area * {
+    color: #000 !important;
+    background: transparent !important;
+  }
+  .record-head {
+    border-bottom: 2px solid #000;
+  }
+  .record-brand {
+    font-size: 16px;
+  }
+  .record-table {
+    font-size: 10.5pt;
+  }
+  .record-table th,
+  .record-table td {
+    border-bottom: 1px solid #999;
+    padding: 5px 6px;
+  }
+  /* Repeat the column headings on every sheet, and never split a job across a page. */
+  .record-table thead {
+    display: table-header-group;
+  }
+  .record-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .table-wrap {
+    overflow: visible !important;
+  }
+  .record-summary {
+    border-bottom: 1px solid #000;
+  }
+  @page {
+    margin: 14mm;
+  }
+}
+
+/* The duration cell carries a second line when a job ran over; keep the figure itself
+   on one line so a narrow column breaks the note instead of the number. */
+.record-duration {
+  white-space: nowrap;
+}
+.record-duration small {
+  white-space: normal;
+}
