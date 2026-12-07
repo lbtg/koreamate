@@ -128,8 +128,8 @@ const clean = (v, max = 2000) =>
   String(v ?? "")
     .trim()
     .slice(0, max);
-const fail = (msg, status = 400) => {
-  throw Object.assign(new Error(msg), { status });
+const fail = (msg, status = 400, code = "") => {
+  throw Object.assign(new Error(msg), { status, ...(code ? { code } : {}) });
 };
 const integer = (v, min, max) => {
   let n = Number(v);
@@ -624,7 +624,7 @@ export function createApp({
         u &&
         req.headers["x-csrf-token"] !== u.csrf
       )
-        fail("会话校验失败，请刷新页面", 403);
+        fail("会话校验失败，请刷新页面", 403, "CSRF_STALE");
     }
     if (path === "/api/payments/toss/webhook" && method === "POST")
       return payments.webhook(data);
@@ -1897,6 +1897,7 @@ export function createApp({
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       res.end(
         JSON.stringify({
+          ...(e.code ? { code: e.code } : {}),
           error: translate(
             e.status
               ? e.message

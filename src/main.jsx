@@ -441,17 +441,18 @@ async function api(path, method = "GET", body) {
     path !== "/session"
   )
     return (await import("./showcase.js")).showcaseApi(path, method, body);
-  const r = await requestAPI(path, method, body, csrf);
-  let data;
-  try {
-    data = await r.json();
-  } catch {
-    throw Error(
-      tr(
-        "服务连接失败，请稍后重试",
-        "서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요",
-      ),
-    );
+  let { r, data } = await send(path, method, body);
+  // A page holds the session token it was given when it loaded. Signing in anywhere
+  // else in the same browser puts a different session behind it, and from then on
+  // every write from this page is refused — the sign-up form, and even the logout
+  // that would have cleared it. Fetch the live token and send the request once more,
+  // so the person never has to know to reload.
+  if (!r.ok && data.code === "CSRF_STALE" && path !== "/session") {
+    const s = await send("/session");
+    if (s.r.ok && s.data.csrf && s.data.csrf !== csrf) {
+      csrf = s.data.csrf;
+      ({ r, data } = await send(path, method, body));
+    }
   }
   if (
     import.meta.env.MODE === "showcase" &&
@@ -464,6 +465,19 @@ async function api(path, method = "GET", body) {
   if (!r.ok) throw Error(data.error || tr("请求失败", "요청에 실패했습니다"));
   if (path === "/session") previewConnection = false;
   return data;
+}
+async function send(path, method = "GET", body) {
+  const r = await requestAPI(path, method, body, csrf);
+  try {
+    return { r, data: await r.json() };
+  } catch {
+    throw Error(
+      tr(
+        "服务连接失败，请稍后重试",
+        "서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요",
+      ),
+    );
+  }
 }
 function useLoad(path, revision = 0) {
   const [state, set] = useState({ data: null, loading: true, error: "" });
