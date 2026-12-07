@@ -5234,7 +5234,10 @@ function AdminUsers({ revision, save, busy, user, t }) {
                       <select name="role" defaultValue={u.role}>
                         {Object.entries(roles).map(([k, v]) => (
                           <option key={k} value={k}>
-                            {v}
+                            {/* Each entry is a [中文, 한국어] pair. Rendering the pair
+                                itself makes React print both run together — the menu
+                                read "游客이용자". Pick the reader's language. */}
+                            {t(...v)}
                           </option>
                         ))}
                       </select>

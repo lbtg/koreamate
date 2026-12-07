@@ -179,9 +179,14 @@ export function createApp({
  CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);
  CREATE TABLE IF NOT EXISTS login_attempts(key TEXT PRIMARY KEY,count INTEGER,until INTEGER);
  `);
-  const q = (sql, ...args) => db.prepare(sql).all(...args),
-    one = (sql, ...args) => db.prepare(sql).get(...args),
-    run = (sql, ...args) => db.prepare(sql).run(...args);
+  // A request that omits a field arrives here as undefined, which node:sqlite refuses
+  // to bind — it throws a TypeError, which surfaces as a 500 and a stack trace in the
+  // log rather than the clean "不存在" the calling code is already written to return.
+  // Binding NULL instead matches nothing, so that check does its job.
+  const bind = (args) => args.map((a) => (a === undefined ? null : a));
+  const q = (sql, ...args) => db.prepare(sql).all(...bind(args)),
+    one = (sql, ...args) => db.prepare(sql).get(...bind(args)),
+    run = (sql, ...args) => db.prepare(sql).run(...bind(args));
   // Columns added after the first release. CREATE TABLE above only runs on a new
   // database, so an existing server needs each one added by hand, once.
   const addColumn = (table, column, decl) => {

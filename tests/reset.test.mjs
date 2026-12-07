@@ -82,3 +82,58 @@ test("resetting a password replaces it, cuts sessions and leaves a trail", async
   await new Promise((r) => app.server.close(r));
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("a request that omits a field gets a clear refusal, not a crash", async () => {
+  // node:sqlite refuses to bind undefined, so a missing field used to throw a
+  // TypeError out of the query helper: a 500 and a stack trace, where the handler
+  // already had a sensible "does not exist" message waiting.
+  const dir = mkdtempSync(join(tmpdir(), "km-undef-"));
+  const app = createApp({
+    dbPath: join(dir, "db.sqlite"),
+    secure: false,
+    manualPayments: true,
+  });
+  app.createUser("boss@example.test", "FirstPassw0rd!", "创始人", "admin");
+  await new Promise((r) => app.server.listen(0, "127.0.0.1", r));
+  const base = "http://127.0.0.1:" + app.server.address().port;
+
+  const login = await fetch(base + "/api/admin/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: "boss@example.test",
+      password: "FirstPassw0rd!",
+    }),
+  });
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+  const csrf = (await login.json()).csrf;
+
+  for (const [path, body] of [
+    ["/api/admin/guide", { status: "approved", reason: "x" }], // no id
+    ["/api/admin/availability", { reason: "x" }], // no guideId
+    ["/api/admin/role", { role: "support" }], // no id
+  ]) {
+    const r = await fetch(base + path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: cookie,
+        "X-CSRF-Token": csrf,
+      },
+      body: JSON.stringify(body),
+    });
+    const j = await r.json();
+    assert.equal(
+      r.status,
+      400,
+      `${path} should refuse cleanly, got ${r.status}`,
+    );
+    assert.ok(
+      j.error && !/服务暂时不可用/.test(j.error),
+      `${path}: ${JSON.stringify(j)}`,
+    );
+  }
+
+  await new Promise((r) => app.server.close(r));
+  rmSync(dir, { recursive: true, force: true });
+});
