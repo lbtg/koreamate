@@ -38,6 +38,8 @@ export const KO = {
   请求来源不受信任: "신뢰할 수 없는 요청 출처입니다",
   "设置 ADMIN_EMAIL 和 ADMIN_PASSWORD 后重试":
     "ADMIN_EMAIL 과 ADMIN_PASSWORD 를 설정한 뒤 다시 시도해 주세요",
+  "设置 RESET_EMAIL 和 RESET_PASSWORD 后重试":
+    "RESET_EMAIL 과 RESET_PASSWORD 를 설정한 뒤 다시 시도해 주세요",
 
   // requests and routing
   仅接受JSON请求: "JSON 요청만 지원합니다",

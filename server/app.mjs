@@ -1918,13 +1918,45 @@ export function createApp({
     clearInterval(timer);
     db.close();
   });
-  return { server, db, createUser, settings, payments };
+  // Passwords are stored as one-way hashes, so a forgotten one cannot be read back —
+  // only replaced. There is no self-service reset in the product yet, so an operator
+  // locked out of their own platform needs this from the server, the same place the
+  // first administrator is made.
+  function resetPassword(email, plain) {
+    const clean = String(email || "")
+      .trim()
+      .toLowerCase();
+    const user = one(
+      "SELECT id,email,name,role FROM users WHERE email=?",
+      clean,
+    );
+    if (!user) throw Error(`没有邮箱为 ${clean} 的账户`);
+    run("UPDATE users SET password=? WHERE id=?", password(plain), user.id);
+    // Anyone holding a session for this account loses it, which is the point: a reset
+    // is also what you do when you think someone else has got in.
+    run("DELETE FROM sessions WHERE user_id=?", user.id);
+    log(null, "password.reset", user.id, user.email);
+    return user;
+  }
+  return { server, db, createUser, resetPassword, settings, payments };
 }
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   const app = createApp();
+  if (process.argv.includes("--reset-password")) {
+    if (!process.env.RESET_EMAIL || !process.env.RESET_PASSWORD)
+      throw Error("设置 RESET_EMAIL 和 RESET_PASSWORD 后重试");
+    const user = app.resetPassword(
+      process.env.RESET_EMAIL,
+      process.env.RESET_PASSWORD,
+    );
+    console.log(`已重置密码：${user.email}（${user.name} · ${user.role}）`);
+    console.log("该账户所有登录会话已失效，请用新密码重新登录。");
+    app.server.close();
+    process.exit(0);
+  }
   if (process.argv.includes("--create-admin")) {
     if (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD)
       throw Error("设置 ADMIN_EMAIL 和 ADMIN_PASSWORD 后重试");

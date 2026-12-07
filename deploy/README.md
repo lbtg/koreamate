@@ -97,6 +97,26 @@ sudo crontab -l 2>/dev/null | { cat; echo '20 19 * * * /usr/local/bin/koreamate-
 
 未填写 `BACKEND_ORIGIN` 时，服务器接口返回明确的 `BACKEND_NOT_CONFIGURED`；托管版只显示标注的公开示例资料和登录页面，不会建立假账号、假订单或假支付。后端接好后 `/api/session` 来自真实数据库，前端自动停止使用预览数据。连接失败不能退回演示登录。
 
+## 忘记管理员密码
+
+密码以单向哈希存储，读不回来，只能替换。系统目前没有自助重置，所以从服务器上改：
+
+```bash
+cd ~/koreamate
+read -rsp "新密码（至少10位）: " NEWPW; echo
+docker compose -f deploy/compose.yaml exec -e RESET_EMAIL=账户邮箱 -e RESET_PASSWORD="$NEWPW" platform node server/app.mjs --reset-password
+unset NEWPW
+```
+
+该账户现有的登录会话会一并失效 —— 怀疑账号被他人登录时，这同样是要做的处理。
+操作会记入审计日志（`password.reset`）。
+
+先看平台上有哪些管理类账户：
+
+```bash
+docker compose -f deploy/compose.yaml exec platform node -e 'const{DatabaseSync}=require("node:sqlite");const db=new DatabaseSync("/app/data/platform.sqlite");db.prepare("SELECT role,email,name FROM users").all().filter(u=>u.role!=="guest"&&u.role!=="guide").forEach(u=>console.log(u.role,u.email,u.name))'
+```
+
 ## 三端入口
 
 - `/`：公开浏览与检索；未登录点击预约会进入游客登录。
