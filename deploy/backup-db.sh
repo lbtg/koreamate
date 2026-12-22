@@ -11,6 +11,15 @@
 #   sudo install -m 755 deploy/backup-db.sh /usr/local/bin/koreamate-backup
 #   sudo crontab -l 2>/dev/null | { cat; echo '20 19 * * * /usr/local/bin/koreamate-backup'; } | sudo crontab -
 #
+# Off-site copy (optional, strongly recommended): without it every backup sits on
+# the same disk as the database it protects, so one dead disk or one deleted
+# instance takes the original and all 30 copies together.
+#   curl https://gosspublic.alicdn.com/ossutil/install.sh | sudo bash
+#   sudo ossutil config          # credentials land in root's home, where cron reads them
+#   printf 'OSS_TARGET=oss://your-bucket/koreamate\n' | sudo tee /etc/koreamate-backup.env
+#   sudo chmod 600 /etc/koreamate-backup.env
+# Leave the file out and the local backup runs exactly as before.
+#
 # Restore (stop the app first so nothing writes during the swap):
 #   docker compose -f deploy/compose.yaml down
 #   gunzip -c /var/backups/koreamate/platform-YYYYmmdd-HHMMSS.sqlite.gz \
@@ -36,6 +45,9 @@ if [ ! -f "$DB" ]; then
 fi
 
 stamp="$(date '+%Y%m%d-%H%M%S')"
+# Two runs in the same second would collide, and gzip refusing to overwrite would
+# abort the script before it could write a single line of log saying why.
+[ -e "$OUT/platform-$stamp.sqlite.gz" ] && stamp="$stamp-$$"
 tmp="$OUT/platform-$stamp.sqlite"
 
 # .backup copies through SQLite itself, so WAL contents are folded in.
@@ -59,3 +71,30 @@ chmod 600 "$tmp.gz"
 find "$OUT" -name 'platform-*.sqlite.gz' -mtime "+$KEEP_DAYS" -delete
 
 log "OK $(basename "$tmp.gz") $(du -h "$tmp.gz" | cut -f1) ($(find "$OUT" -name 'platform-*.sqlite.gz' | wc -l) kept)"
+
+# The local backup is already safe on disk at this point. Nothing below may undo
+# that, so an off-site copy that cannot be made is reported and never fatal to it.
+CONF="${KOREAMATE_BACKUP_CONF:-/etc/koreamate-backup.env}"
+# shellcheck disable=SC1090
+[ -r "$CONF" ] && . "$CONF"
+
+if [ -z "${OSS_TARGET:-}" ]; then
+  log "SKIP off-site copy not configured ($CONF)"
+  exit 0
+fi
+
+OSSUTIL="${OSSUTIL:-ossutil}"
+if ! command -v "$OSSUTIL" >/dev/null 2>&1; then
+  log "FAIL off-site copy: $OSSUTIL not installed"
+  exit 2
+fi
+
+name="$(basename "$tmp.gz")"
+if out="$("$OSSUTIL" cp "$tmp.gz" "${OSS_TARGET%/}/$name" 2>&1)"; then
+  log "OSS $name -> ${OSS_TARGET%/}/$name"
+  exit 0
+fi
+
+# Keep the reason, not just the fact: at 4am nobody is watching the terminal.
+log "FAIL off-site copy: $(printf '%s' "$out" | tr '\n' ' ' | tail -c 300)"
+exit 2
